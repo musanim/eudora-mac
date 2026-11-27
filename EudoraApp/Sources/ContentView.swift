@@ -5060,7 +5060,7 @@ struct PreviewView: View {
                     : p.rawHeaders,
                                height: blockHeight)
             } else {
-                headerLine("From", p.from)
+                headerLine("From", p.from, markNonASCII: true)
                 headerLine("To", p.to)
                 headerLine("Date", p.date)
             }
@@ -5224,13 +5224,30 @@ struct PreviewView: View {
     }
 
     @ViewBuilder
-    private func headerLine(_ label: String, _ value: String) -> some View {
+    private func headerLine(_ label: String, _ value: String,
+                            markNonASCII: Bool = false) -> some View {
         if !value.isEmpty {
             HStack(alignment: .top, spacing: 6) {
                 Text(label).foregroundStyle(.secondary).frame(width: 40, alignment: .trailing)
-                Text(value).textSelection(.enabled)
+                (markNonASCII ? Self.nonASCIIMarked(value) : Text(verbatim: value))
+                    .textSelection(.enabled)
             }
             .font(.caption)
+        }
+    }
+
+    /// `value` with every non-ASCII character in bold red — on the From line, where a
+    /// look-alike letter is the trick: the 2026nov24 USPTO scam came from
+    /// `uspto.gọv`, which reads as uspto.gov at caption size. Blunt on purpose;
+    /// an accented name turns red too, and is easy to ignore. See `NonASCIIRuns`.
+    ///
+    /// One concatenated `Text` rather than an `HStack` of pieces, so it still
+    /// wraps and selects as a single line of text.
+    private static func nonASCIIMarked(_ value: String) -> Text {
+        NonASCIIRuns.split(value).reduce(Text(verbatim: "")) { text, run in
+            text + (run.isNonASCII
+                    ? Text(verbatim: run.text).foregroundColor(.red).bold()
+                    : Text(verbatim: run.text))
         }
     }
 }
