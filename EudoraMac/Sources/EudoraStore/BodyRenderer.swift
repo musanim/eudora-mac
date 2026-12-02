@@ -91,10 +91,14 @@ public enum BodyRenderer {
 
         var out = ""
         var cursor = 0
+        var insideLink = false
         for m in matches {
-            out += ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))
+            let before = ns.substring(with: NSRange(location: cursor, length: m.range.location - cursor))
+            out += before
+            insideLink = isInsideLink(after: before, wasInside: insideLink)
             let tag = ns.substring(with: m.range)
             out += box(forImgTag: tag,
+                       insideLink: insideLink,
                        cidToID: cidToID,
                        resources: &resources,
                        counter: &counter)
@@ -174,9 +178,36 @@ public enum BodyRenderer {
         return out
     }
 
+    // MARK: - inside a link?
+
+    /// Whether an `<img>` following `segment` sits inside an open `<a>`, given
+    /// whether the text before `segment` left one open. The last `<a …>` or
+    /// `</a>` in the segment decides; with neither, nothing changed.
+    ///
+    /// **Why it matters:** a box for a blocked image is itself an `<a>`, and an
+    /// `<a>` inside an `<a>` is not allowed in HTML — WebKit closes the outer
+    /// link where the inner one opens. So a button made of an image wrapped in a
+    /// link (the commonest "click the button below" in marketing mail) lost its
+    /// link altogether: the outer `<a>` was left empty and a click reached only
+    /// the image's URL (2026dec02, the vehicle-donation message). Inside a link,
+    /// the box has to be plain text so the click goes to the link.
+    ///
+    /// `<a\b` with a word boundary, so `<abbr>`, `<area>` and `<address>` don't
+    /// count. A regex over HTML rather than a parser, like the `<img>` match
+    /// above; a wrong answer only means a box of the other kind.
+    static func isInsideLink(after segment: String, wasInside: Bool) -> Bool {
+        let re = try! NSRegularExpression(pattern: "<(/?)a\\b(?:[^>\"']|\"[^\"]*\"|'[^']*')*>",
+                                          options: [.caseInsensitive])
+        let ns = segment as NSString
+        guard let last = re.matches(in: segment, range: NSRange(location: 0, length: ns.length)).last
+        else { return wasInside }
+        return last.range(at: 1).length == 0     // no slash: an opening <a>
+    }
+
     // MARK: - per-<img> transformation
 
     private static func box(forImgTag tag: String,
+                            insideLink: Bool,
                             cidToID: [String: String],
                             resources: inout [String: EmbeddedImage],
                             counter: inout Int) -> String {
@@ -187,19 +218,19 @@ public enum BodyRenderer {
         let lower = trimmed.lowercased()
 
         if lower.hasPrefix("http:") || lower.hasPrefix("https:") {
-            return remoteBox(url: trimmed)
+            return insideLink ? linkedRemoteBox(url: trimmed) : remoteBox(url: trimmed)
         }
         if lower.hasPrefix("cid:") {
             let cid = normalizedCID(String(trimmed.dropFirst(4))) ?? ""
             if let id = cidToID[cid] {
-                return imageBox(id: id)
+                return insideLink ? linkedImageBox : imageBox(id: id)
             }
             return unavailableBox   // referenced part not found
         }
         if lower.hasPrefix("data:") {
             if let res = dataURIResource(trimmed, counter: &counter) {
                 resources[res.id] = res
-                return imageBox(id: res.id)
+                return insideLink ? linkedImageBox : imageBox(id: res.id)
             }
             return unavailableBox
         }
@@ -214,6 +245,21 @@ public enum BodyRenderer {
         "title=\"Remote image blocked — click to copy its URL\">" +
         "\u{2620}\u{FE0E} blocked remote image</a>"
     }
+
+    /// A blocked remote image that is the content of a link: the same look,
+    /// but a `<span>`, so the click belongs to the enclosing link. The image's
+    /// own URL is only in the tooltip — there is nothing to fetch, and the link
+    /// is what the sender meant to be clicked.
+    private static func linkedRemoteBox(url: String) -> String {
+        "<span class=\"eu-remote\" " +
+        "title=\"Remote image blocked (\(attrEscape(url))) — click to follow the link\">" +
+        "\u{2620}\u{FE0E} blocked remote image (link)</span>"
+    }
+
+    /// An embedded image that is the content of a link. Not viewable from here:
+    /// a view link inside the link would break the link (see `isInsideLink`).
+    private static let linkedImageBox =
+        "<span class=\"eu-image\" title=\"Embedded image — click to follow the link\">IMAGE (link)</span>"
 
     private static func imageBox(id: String) -> String {
         "<a href=\"eudora-image:\(attrEscape(id))\" class=\"eu-image\" " +

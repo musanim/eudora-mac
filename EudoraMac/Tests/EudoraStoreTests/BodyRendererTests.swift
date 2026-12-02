@@ -34,6 +34,39 @@ final class BodyRendererTests: XCTestCase {
         XCTAssertTrue(r.images.isEmpty)
     }
 
+    // An image that is the content of a link (a "button") must not become a
+    // nested <a>: WebKit would close the outer link and the click would reach
+    // only the image's URL. The real shape from the 2026dec02 vehicle-donation
+    // message, including the empty link before it.
+    func testRemoteImageInsideLinkKeepsTheLink() {
+        let raw = """
+        Content-Type: text/html; charset=us-ascii
+
+        <p>click the button below.</p><a href="https://track.example/t?u=1"></a><a class="c1" target="_blank" href="https://track.example/t?u=1"><img src="http://img.example/button.png" onmousedown="return false"></a>
+        <p><img src="http://img.example/after.png"></p>
+        """
+        let (msg, html) = parse(raw)
+        let r = BodyRenderer.rewrite(html: html, in: msg)
+
+        // The button: a span inside the original link, which is intact.
+        XCTAssertTrue(r.html.contains(
+            "href=\"https://track.example/t?u=1\"><span class=\"eu-remote\""), r.html)
+        XCTAssertFalse(r.html.contains("<a href=\"http://img.example/button.png\""),
+                       "no nested link to the image")
+        // After the link closes, an image gets the ordinary box again.
+        XCTAssertTrue(r.html.contains("<a href=\"http://img.example/after.png\" class=\"eu-remote\""))
+    }
+
+    func testInsideLinkTracking() {
+        XCTAssertTrue(BodyRenderer.isInsideLink(after: "x <a href='y'>", wasInside: false))
+        XCTAssertFalse(BodyRenderer.isInsideLink(after: "<a href='y'>t</a> ", wasInside: false))
+        XCTAssertFalse(BodyRenderer.isInsideLink(after: "</A >", wasInside: true))
+        XCTAssertTrue(BodyRenderer.isInsideLink(after: "plain text", wasInside: true))
+        XCTAssertFalse(BodyRenderer.isInsideLink(after: "<abbr>x</abbr><area><address>", wasInside: false))
+        // A '>' inside a quoted attribute doesn't end the tag early.
+        XCTAssertTrue(BodyRenderer.isInsideLink(after: "<a title=\"a>b\" href=\"y\">", wasInside: false))
+    }
+
     // A cid: reference resolves to the embedded part's bytes and yields a
     // viewable box pointing at the private scheme.
     func testCidImageBecomesViewBoxWithRegistry() {
