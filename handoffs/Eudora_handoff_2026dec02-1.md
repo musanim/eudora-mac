@@ -33,10 +33,10 @@ test before each git session (it caught the lapse twice more this session).
 
 ## Next session
 
-### 1. Try Make Person Mailbox from Move to — when the occasion comes
+### 1. ~~Try Make Person Mailbox from Move to~~ — done
 
-`4e40584`. Stephen will try it the next time he sends to a new recipient.
-Reviewed, not yet exercised on a real send.
+`4e40584`. Confirmed 2026dec02: Stephen has used it many times on real
+sends and it works. Nothing left to do.
 
 ### 2. (Offered, not decided) file 4.4.x bounce give-ups on arrival
 
@@ -83,5 +83,4 @@ commit.
   `~/tools/applytiming/applytiming_handoff_2026nov28-1.md` and committed in
   `~/mam` (`de8683ff5`). The MAM thread owns them, not Eudora.
 
-The user will likely start with something new from his mail, or with item 1
-once he has sent to a new recipient.
+The user will likely start with something new from his mail.
