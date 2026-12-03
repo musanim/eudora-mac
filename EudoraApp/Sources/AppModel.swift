@@ -3933,11 +3933,30 @@ final class AppModel: ObservableObject {
               let msg = store.message(at: item.base, index: messageIndex) else { return }
         let part = msg.part
 
+        let existingID = part.header("Message-ID")?.trimmingCharacters(in: .whitespaces) ?? ""
+
         // Already open? Bring that window forward instead of starting a second
         // editing session on the same record — two windows saving over each
-        // other would be a fine way to lose half a message. Matched on the
-        // record's offset, which is what identifies a draft in Out.
-        if let open = openDrafts.values.first(where: { $0.outOffset == msg.record.offset }) {
+        // other would be a fine way to lose half a message.
+        //
+        // Matched on Message-ID as well as offset. Offset alone missed: moving
+        // or deleting any *earlier* message in Out (filing a sent reply into a
+        // person mailbox, say) shifts every later record, and those paths don't
+        // call `shiftDraftOffsets`. Saves survived that, because `locateDraft`
+        // falls back to the Message-ID, but this check didn't, and a click on
+        // the open draft in Out opened a second window on it (2026dec03).
+        // An empty ID can't match anything, so ID-less drafts still go by offset.
+        if let open = openDrafts.values.first(where: {
+            $0.outOffset == msg.record.offset
+                || (!existingID.isEmpty && $0.messageID == existingID)
+        }) {
+            // The ID proves this record is the draft, so repair a stale offset
+            // while it's in hand; the next save then takes the cheap path.
+            if open.outOffset != msg.record.offset {
+                var repaired = open
+                repaired.outOffset = msg.record.offset
+                openDrafts[open.id] = repaired
+            }
             presentDraftWindow?(open.id)
             return
         }
@@ -3968,7 +3987,6 @@ final class AppModel: ObservableObject {
         // Message-ID stamping below, so the record it may rewrite keeps them.
         draft.attachments = Self.draftAttachments(from: part)
 
-        let existingID = part.header("Message-ID")?.trimmingCharacters(in: .whitespaces) ?? ""
         if existingID.isEmpty {
             // Some drafts arrive with no Message-ID, and this app's identity
             // check needs one. Without it `locateDraft` fails closed, every save
