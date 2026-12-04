@@ -2638,6 +2638,42 @@ struct TableHeaderIconStyler: NSViewRepresentable {
         print(lines.joined(separator: "\n"))
     }
 
+    /// Make the Subject column (index 3, the last) fill the width the visible
+    /// pane leaves after the columns before it, and take away its user resize
+    /// handle. Returns whether anything changed.
+    ///
+    /// AppKit's own `sizeLastColumnToFit`, under the last-column-only
+    /// autoresizing style, rather than arithmetic of ours. A first version
+    /// summed the other columns' widths and spacing and set Subject to the
+    /// remainder; any overshoot made the table's autoresizing shrink the columns
+    /// *before* Subject to compensate, every relayout, until Who and Date sat
+    /// pinned at their minimums and a divider drag was undone as soon as it
+    /// was made (2026dec04). Last-column-only means only Subject ever gives.
+    ///
+    /// Called from `enforce` (relayouts, window and split resizes) and after a
+    /// Who/Date divider drag, which changes a width without necessarily
+    /// changing any frame.
+    @discardableResult
+    static func fitTrailingColumn(_ table: NSTableView) -> Bool {
+        guard table.tableColumns.count >= 4, let subject = table.tableColumns.last else {
+            return false
+        }
+        var changed = false
+        if table.columnAutoresizingStyle != .lastColumnOnlyAutoresizingStyle {
+            table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
+            changed = true
+        }
+        if subject.resizingMask != .autoresizingMask {
+            subject.resizingMask = .autoresizingMask
+            changed = true
+        }
+        if subject.maxWidth < 100_000 { subject.maxWidth = .greatestFiniteMagnitude }
+        let before = subject.width
+        table.sizeLastColumnToFit()
+        if abs(subject.width - before) > 0.5 { changed = true }
+        return changed
+    }
+
     /// Pins the fixed column widths on the AppKit side, and puts the art in the
     /// leading header.
     ///
@@ -2692,7 +2728,8 @@ struct TableHeaderIconStyler: NSViewRepresentable {
         //   • Fixed (glyph): min = max = width, no user resize.
         //   • Flexible (`target` nil): a floor only; it autoresizes to fill.
         // (Who and Date carry no pin — they are resizable SwiftUI columns driven
-        // by `MessageColumnResizeController`, so `enforce` leaves them alone.)
+        // by `MessageColumnResizeController`. `enforce` sets only their widths,
+        // to the remembered values, below; never their min/max or mask.)
         for (index, pin) in pins.enumerated() {
             guard let pin, index < table.tableColumns.count else { continue }
             let column = table.tableColumns[index]
@@ -2723,6 +2760,36 @@ struct TableHeaderIconStyler: NSViewRepresentable {
                 geometryChanged = true
             }
         }
+
+        // Subject (the trailing column) fills exactly what the other columns
+        // leave, and has no user resize handle on its right edge. Left to
+        // AppKit and SwiftUI it didn't fill: it could sit narrower than the
+        // pane, truncating subjects beside empty space, with a draggable edge
+        // that only made that worse (2026dec04).
+        // Who and Date at their remembered widths, before Subject takes the
+        // rest. Saving always worked, but nothing applied the saved widths to
+        // the AppKit columns: at launch the table spread its spare width over
+        // every resizable column (the log showed Who ~475 and Date ~430 against
+        // a saved 166 and 133), and SwiftUI's `ideal` never pulled them back
+        // (2026dec04). Read from the same defaults `AppModel` writes during a
+        // drag, so this always agrees with a drag in progress, never fights it.
+        let remembered: [(Int, CGFloat)] = [
+            (1, MessageColumnWidths.loaded(key: MessageColumnWidths.whoWidthKey,
+                                           default: MessageColumnWidths.whoDefault,
+                                           min: MessageColumnWidths.whoMin)),
+            (2, MessageColumnWidths.loaded(key: MessageColumnWidths.dateWidthKey,
+                                           default: MessageColumnWidths.dateDefault,
+                                           min: MessageColumnWidths.dateMin)),
+        ]
+        for (index, width) in remembered where index < table.tableColumns.count {
+            let column = table.tableColumns[index]
+            if differs(column.width, width) {
+                column.width = width
+                geometryChanged = true
+            }
+        }
+
+        if fitTrailingColumn(table) { geometryChanged = true }
 
         // Re-asserted here as well as in `apply`, because this is the path the
         // frame-change observer takes: a relayout that re-enabled column dragging
@@ -2937,6 +3004,9 @@ final class MessageColumnResizeController: NSObject {
                           table.bounds.width - others - spacing - MessageColumnWidths.subjectMin)
         let clamped = min(max(minW, width), ceiling)
         table.tableColumns[col].width = clamped
+        // A width change here moves no frame, so the resize observer that keeps
+        // Subject filling the pane won't fire; refit it directly.
+        if TableHeaderIconStyler.fitTrailingColumn(table) { table.tile() }
         // Keep the model (the column's `ideal`) in step, so a re-render — which a
         // big mailbox fires constantly while still enriching — re-applies the
         // *same* width instead of snapping the column back to its launch value.
